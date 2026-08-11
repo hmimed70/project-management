@@ -68,6 +68,8 @@ export const EnterpriseClientApp: React.FC = () => {
 
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
 
+  const [users, setUsers] = useState<AuthUser[]>([]);
+
   const [documents, setDocuments] = useState<DocumentFile[]>([]);
 
   // Modals & UI Controls
@@ -86,6 +88,23 @@ export const EnterpriseClientApp: React.FC = () => {
   const [selectedTaskComments, setSelectedTaskComments] = useState<Task | null>(null);
   const [commentList, setCommentList] = useState<TaskComment[]>([]);
   const [newCommentText, setNewCommentText] = useState('');
+
+  // Admin user management (CRUD) state
+  const [showCreateUserModal, setShowCreateUserModal] = useState(false);
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserFirstName, setNewUserFirstName] = useState('');
+  const [newUserLastName, setNewUserLastName] = useState('');
+  const [newUserRoles, setNewUserRoles] = useState<string[]>(['ROLE_USER']);
+
+  const [editingUser, setEditingUser] = useState<AuthUser | null>(null);
+  const [showEditUserModal, setShowEditUserModal] = useState(false);
+  const [editEmail, setEditEmail] = useState('');
+  const [editFirstName, setEditFirstName] = useState('');
+  const [editLastName, setEditLastName] = useState('');
+  const [editEnabled, setEditEnabled] = useState(true);
+  const [editRoles, setEditRoles] = useState<string[]>([]);
 
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
   const [projectStatusFilter, setProjectStatusFilter] = useState<string>('ALL');
@@ -133,13 +152,17 @@ export const EnterpriseClientApp: React.FC = () => {
         // User directory is ADMIN-only on the backend
         if (canViewTeam) {
           try {
-            const team = await api.getTeamMembers();
-            if (!cancelled) setTeamMembers(team);
+            const [team, allUsers] = await Promise.all([api.getTeamMembers(), api.getUsers()]);
+            if (!cancelled) {
+              setTeamMembers(team);
+              setUsers(allUsers);
+            }
           } catch (err) {
             if (!cancelled) showError(err, 'Failed to load team members.');
           }
         } else {
           setTeamMembers([]);
+          setUsers([]);
         }
       } catch (err) {
         if (!cancelled) showError(err, 'Failed to load workspace data from the API.');
@@ -226,6 +249,7 @@ export const EnterpriseClientApp: React.FC = () => {
     setTasks([]);
     setDocuments([]);
     setTeamMembers([]);
+    setUsers([]);
     setAuthState('login');
     triggerToast('Signed out safely.');
   };
@@ -382,6 +406,100 @@ export const EnterpriseClientApp: React.FC = () => {
       triggerToast('Document removed.');
     } catch (err) {
       showError(err, 'Failed to delete document.');
+    }
+  };
+
+  // --- Admin User CRUD handlers ---
+  const ROLE_OPTIONS = ['ROLE_USER', 'ROLE_MANAGER', 'ROLE_ADMIN'];
+
+  const toggleRole = (current: string[], role: string): string[] => {
+    if (current.includes(role)) return current.filter(r => r !== role);
+    return [...current, role];
+  };
+
+  const openCreateUserModal = () => {
+    setNewUserName('');
+    setNewUserEmail('');
+    setNewUserPassword('');
+    setNewUserFirstName('');
+    setNewUserLastName('');
+    setNewUserRoles(['ROLE_USER']);
+    setShowCreateUserModal(true);
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUserName.trim() || !newUserEmail.trim() || !newUserPassword.trim()) return;
+    if (newUserRoles.length === 0) {
+      triggerToast('Select at least one role.');
+      return;
+    }
+
+    try {
+      const created = await api.createUser({
+        username: newUserName.trim(),
+        email: newUserEmail.trim(),
+        password: newUserPassword,
+        firstName: newUserFirstName.trim() || newUserName.trim(),
+        lastName: newUserLastName.trim() || newUserName.trim(),
+        roles: newUserRoles,
+      });
+      setUsers([created, ...users]);
+      setShowCreateUserModal(false);
+      triggerToast(`User "${created.username}" created (${created.roles.join(', ')}).`);
+    } catch (err) {
+      showError(err, 'Failed to create user.');
+    }
+  };
+
+  const openEditUserModal = (u: AuthUser) => {
+    setEditingUser(u);
+    setEditEmail(u.email);
+    setEditFirstName(u.firstName ?? '');
+    setEditLastName(u.lastName ?? '');
+    setEditEnabled(u.enabled !== false);
+    setEditRoles([...(u.roles ?? [])]);
+    setShowEditUserModal(true);
+  };
+
+  const handleUpdateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    if (editRoles.length === 0) {
+      triggerToast('Select at least one role.');
+      return;
+    }
+
+    try {
+      const updated = await api.updateUser(editingUser.id, {
+        email: editEmail.trim(),
+        firstName: editFirstName.trim() || editingUser.username,
+        lastName: editLastName.trim() || editingUser.username,
+        enabled: editEnabled,
+        roles: editRoles,
+      });
+      setUsers(users.map(u => (u.id === updated.id ? { ...u, ...updated } : u)));
+      if (updated.id === currentUser.id) setCurrentUser({ ...currentUser, ...updated });
+      setShowEditUserModal(false);
+      setEditingUser(null);
+      triggerToast(`User "@${updated.username}" updated.`);
+    } catch (err) {
+      showError(err, 'Failed to update user.');
+    }
+  };
+
+  const handleDeleteUser = async (id: number) => {
+    const target = users.find(u => u.id === id);
+    if (!target) return;
+    if (!window.confirm(`Delete user "@${target.username}"? Their projects are reassigned to you, their comments and notifications are removed. This cannot be undone.`)) return;
+
+    try {
+      await api.deleteUser(id);
+      setUsers(users.filter(u => u.id !== id));
+      setTeamMembers(teamMembers.filter(m => m.id !== id));
+      triggerToast(`User "@${target.username}" deleted.`);
+    } catch (err) {
+      showError(err, 'Failed to delete user.');
     }
   };
 
@@ -1266,36 +1384,126 @@ export const EnterpriseClientApp: React.FC = () => {
           {/* VIEW 4: TEAM MEMBERS */}
           {activeNav === 'team' && (
             <div className="space-y-6">
-              <div className="border-b border-slate-200 pb-4">
-                <h1 className="text-lg font-bold text-slate-900">Team Directory</h1>
-                <p className="text-xs text-slate-500">Active members and team roles across organization</p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+                <div>
+                  <h1 className="text-lg font-bold text-slate-900">User Management</h1>
+                  <p className="text-xs text-slate-500">Create accounts, assign roles, enable or remove organization members (ADMIN)</p>
+                </div>
+                <button
+                  onClick={openCreateUserModal}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-md shadow-indigo-600/20 flex items-center gap-2"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add User</span>
+                </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {teamMembers.map((member) => (
-                  <div key={member.id} className="bg-white border border-slate-200 rounded-2xl p-5 flex items-center gap-4 shadow-sm">
-                    {member.avatar ? (
-                      <img
-                        src={member.avatar}
-                        alt={member.name}
-                        className="w-12 h-12 rounded-full object-cover ring-2 ring-indigo-50"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-full bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center text-sm ring-2 ring-indigo-50 shrink-0">
-                        {member.name.charAt(0).toUpperCase()}
-                      </div>
+              {/* User stats */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                  <p className="text-[11px] font-medium text-slate-500">Total Accounts</p>
+                  <p className="text-2xl font-bold text-slate-900">{users.length}</p>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                  <p className="text-[11px] font-medium text-slate-500">Active</p>
+                  <p className="text-2xl font-bold text-emerald-600">{users.filter(u => u.enabled !== false).length}</p>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                  <p className="text-[11px] font-medium text-slate-500">Admins</p>
+                  <p className="text-2xl font-bold text-red-600">{users.filter(u => u.roles.includes('ROLE_ADMIN')).length}</p>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                  <p className="text-[11px] font-medium text-slate-500">Managers</p>
+                  <p className="text-2xl font-bold text-indigo-600">{users.filter(u => u.roles.includes('ROLE_MANAGER')).length}</p>
+                </div>
+              </div>
+
+              {/* Users table */}
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
+                    <tr>
+                      <th className="p-4">User</th>
+                      <th className="p-4">Email</th>
+                      <th className="p-4">Roles</th>
+                      <th className="p-4">Status</th>
+                      <th className="p-4">Created</th>
+                      <th className="p-4">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {users.map((u) => (
+                      <tr key={u.id} className="hover:bg-slate-50/50 transition-colors">
+                        <td className="p-4">
+                          <div className="flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-full bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center text-xs ring-2 ring-indigo-50 shrink-0">
+                              {(u.firstName || u.username).charAt(0).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                @{u.username}
+                                {u.id === currentUser.id && <span className="ml-1 text-[9px] font-bold text-indigo-500 uppercase">you</span>}
+                              </p>
+                              <p className="text-[10px] text-slate-400 truncate">{[u.firstName, u.lastName].filter(Boolean).join(' ') || '—'}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="p-4 text-slate-500">{u.email}</td>
+                        <td className="p-4">
+                          <div className="flex flex-wrap gap-1">
+                            {(u.roles ?? []).map((r) => (
+                              <span
+                                key={r}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
+                                  r === 'ROLE_ADMIN' ? 'bg-red-50 text-red-600' :
+                                  r === 'ROLE_MANAGER' ? 'bg-indigo-50 text-indigo-600' :
+                                  'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {r.replace('ROLE_', '')}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="p-4">
+                          <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            u.enabled === false ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-600'
+                          }`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${u.enabled === false ? 'bg-red-500' : 'bg-emerald-500'}`} />
+                            {u.enabled === false ? 'Disabled' : 'Active'}
+                          </span>
+                        </td>
+                        <td className="p-4 text-slate-400">
+                          {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '—'}
+                        </td>
+                        <td className="p-4">
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => openEditUserModal(u)}
+                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                              title="Edit user"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteUser(u.id)}
+                              disabled={u.id === currentUser.id}
+                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                              title={u.id === currentUser.id ? 'You cannot delete your own account' : 'Delete user'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {users.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="p-8 text-center text-slate-400">No users found.</td>
+                      </tr>
                     )}
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-bold text-slate-900 truncate">{member.name}</h4>
-                        <span className={`w-2 h-2 rounded-full ${member.status === 'active' ? 'bg-emerald-500' : 'bg-slate-300'}`} />
-                      </div>
-                      <p className="text-[11px] text-slate-500 font-medium truncate">{member.role.replace('ROLE_', '')} · @{member.username}</p>
-                      {member.title && <p className="text-[10px] text-indigo-600 font-medium">{member.title}</p>}
-                      {member.department && <p className="text-[10px] text-slate-400">{member.department}</p>}
-                    </div>
-                  </div>
-                ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
@@ -1608,6 +1816,220 @@ export const EnterpriseClientApp: React.FC = () => {
               <button type="submit" className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl">
                 Post
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* CREATE USER MODAL */}
+      {showCreateUserModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-bold text-slate-900">Add New User</h3>
+              <button onClick={() => setShowCreateUserModal(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateUser} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Username *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. sarah.jenkins"
+                    value={newUserName}
+                    onChange={(e) => setNewUserName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email *</label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="name@enterprisehub.com"
+                    value={newUserEmail}
+                    onChange={(e) => setNewUserEmail(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Password *</label>
+                <input
+                  type="password"
+                  required
+                  placeholder="At least 8 chars, upper/lowercase, number & symbol"
+                  value={newUserPassword}
+                  onChange={(e) => setNewUserPassword(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">First Name</label>
+                  <input
+                    type="text"
+                    placeholder="Sarah"
+                    value={newUserFirstName}
+                    onChange={(e) => setNewUserFirstName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Last Name</label>
+                  <input
+                    type="text"
+                    placeholder="Jenkins"
+                    value={newUserLastName}
+                    onChange={(e) => setNewUserLastName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-2">Roles *</label>
+                <div className="flex flex-wrap gap-2">
+                  {ROLE_OPTIONS.map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => setNewUserRoles(toggleRole(newUserRoles, role))}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wide border transition-colors ${
+                        newUserRoles.includes(role)
+                          ? 'bg-indigo-600 border-indigo-600 text-white'
+                          : 'bg-slate-50 border-slate-200 text-slate-500 hover:border-indigo-300'
+                      }`}
+                    >
+                      {role.replace('ROLE_', '')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateUserModal(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-md shadow-indigo-600/20"
+                >
+                  Create User
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT USER MODAL */}
+      {showEditUserModal && editingUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Edit @{editingUser.username}</h3>
+                <p className="text-[11px] text-slate-500">Update profile, roles, or account status</p>
+              </div>
+              <button onClick={() => setShowEditUserModal(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateUser} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Email *</label>
+                <input
+                  type="email"
+                  required
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">First Name</label>
+                  <input
+                    type="text"
+                    value={editFirstName}
+                    onChange={(e) => setEditFirstName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Last Name</label>
+                  <input
+                    type="text"
+                    value={editLastName}
+                    onChange={(e) => setEditLastName(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-2">Roles</label>
+                <div className="flex flex-wrap gap-2">
+                  {ROLE_OPTIONS.map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => setEditRoles(toggleRole(editRoles, role))}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wide border transition-colors ${
+                        editRoles.includes(role)
+                          ? 'bg-indigo-600 border-indigo-600 text-white'
+                          : 'bg-slate-50 border-slate-200 text-slate-500 hover:border-indigo-300'
+                      }`}
+                    >
+                      {role.replace('ROLE_', '')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Account Status</label>
+                <label className="flex items-center gap-3 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editEnabled}
+                    onChange={(e) => setEditEnabled(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-900">Account enabled</span>
+                    <span className="block text-[10px] text-slate-500">Disabled users cannot sign in</span>
+                  </div>
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEditUserModal(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shadow-md shadow-indigo-600/20"
+                >
+                  Save Changes
+                </button>
+              </div>
             </form>
           </div>
         </div>
