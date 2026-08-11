@@ -38,6 +38,23 @@ export interface UpdateTaskPayload {
   assignedUserId?: number | null;
 }
 
+export interface CreateUserPayload {
+  username: string;
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+  roles: string[];
+}
+
+export interface UpdateUserPayload {
+  email: string;
+  firstName: string;
+  lastName: string;
+  enabled: boolean;
+  roles: string[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -372,6 +389,28 @@ export const api = {
 
   getTeamMembers(): Promise<TeamMember[]> {
     return fetchPage<UserDto>('/users').then((list) => list.map(toTeamMember));
+  },
+
+  getUsers(): Promise<AuthUser[]> {
+    return fetchPage<UserDto>('/users').then((list) => list.map(toUser));
+  },
+
+  createUser(payload: CreateUserPayload): Promise<AuthUser> {
+    return request<UserDto>('/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }).then(toUser);
+  },
+
+  updateUser(id: number, payload: UpdateUserPayload): Promise<AuthUser> {
+    return request<UserDto>(`/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }).then(toUser);
+  },
+
+  deleteUser(id: number): Promise<void> {
+    return request<void>(`/users/${id}`, { method: 'DELETE' });
   },
 };
 

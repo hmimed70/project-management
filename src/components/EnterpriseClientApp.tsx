@@ -7,7 +7,7 @@ import {
   CheckCircle2, Building, Mail, Lock, X, Loader2
 } from 'lucide-react';
 import { User, Project, Task, TaskComment, DocumentFile, TeamMember } from '../types/app';
-import { api, ApiError, authStore } from '../api/client';
+import { api, ApiError, authStore, AuthUser } from '../api/client';
 
 const apiLoginTokenExists = () => Boolean(authStore.token);
 const storedUser = (): User | null => authStore.user;
