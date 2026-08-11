@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: enterprisehub
+  profiles:
+    active: postgres
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    default-property-inclusion: non_null
+
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+app:
+  jwt:
+    secret: 9a6e8b12c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1
+    expiration-ms: 86400000 # 24 Hours
+    refresh-expiration-ms: 604800000 # 7 Days
+  storage:
+    location: ./uploads
+    max-file-size: 10485760 # 10MB
+  external-api:
+    url: https://api.exchangerate-api.com/v4/latest/USD
+    timeout-ms: 5000
+    retry-attempts: 3
+  mail:
+    from: noreply@enterprisehub.com
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,env,loggers
+  endpoint:
+    health:
+      show-details: always

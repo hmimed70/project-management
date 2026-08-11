@@ -1,0 +1,6 @@
+{
+  "name": "EnterpriseHub Client Workspace",
+  "description": "Modern web application for project management, team task tracking, document sharing, and workflow analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
