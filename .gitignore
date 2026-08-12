@@ -6,3 +6,13 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Java compiled files
+*.class
+
+# Maven build output
+**/target/
+
+# IntelliJ
+**/.idea/
+*.iml

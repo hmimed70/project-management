@@ -55,6 +55,14 @@ export interface UpdateUserPayload {
   roles: string[];
 }
 
+export interface AppNotification {
+  id: number;
+  title: string;
+  message: string;
+  read: boolean;
+  createdAt?: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -411,6 +419,22 @@ export const api = {
 
   deleteUser(id: number): Promise<void> {
     return request<void>(`/users/${id}`, { method: 'DELETE' });
+  },
+
+  getNotifications(): Promise<AppNotification[]> {
+    return fetchPage<AppNotification>('/notifications').then((list) =>
+      list.map((n) => ({
+        id: n.id,
+        title: n.title,
+        message: n.message,
+        read: Boolean(n.read),
+        createdAt: n.createdAt,
+      }))
+    );
+  },
+
+  markNotificationRead(id: number): Promise<void> {
+    return request<void>(`/notifications/${id}/read`, { method: 'PUT' });
   },
 };
 

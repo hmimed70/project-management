@@ -7,7 +7,8 @@ import {
   CheckCircle2, Building, Mail, Lock, X, Loader2
 } from 'lucide-react';
 import { User, Project, Task, TaskComment, DocumentFile, TeamMember } from '../types/app';
-import { api, ApiError, authStore, AuthUser } from '../api/client';
+import { api, ApiError, authStore, AuthUser, AppNotification } from '../api/client';
+import { stompClient } from '../api/stompClient';
 
 const apiLoginTokenExists = () => Boolean(authStore.token);
 const storedUser = (): User | null => authStore.user;
@@ -53,13 +54,20 @@ export const EnterpriseClientApp: React.FC = () => {
   // Mobile sidebar state
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // Notifications state
+  // Notifications state (real REST API + STOMP push)
   const [showNotificationsMenu, setShowNotificationsMenu] = useState(false);
-  const [notifications, setNotifications] = useState([
-    { id: 1, title: 'Project Update', message: 'Enterprise Cloud Migration was marked In Progress', time: '10m ago', unread: true },
-    { id: 2, title: 'Task Completed', message: 'Alex finished JwtAuthenticationFilter task', time: '1h ago', unread: true },
-    { id: 3, title: 'New Document', message: 'Architecture diagram v3.pdf was uploaded by Admin', time: '3h ago', unread: false }
-  ]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+
+  const unreadCount = notifications.filter(n => !n.read).length;
+
+  const timeAgo = (iso?: string): string => {
+    if (!iso) return 'just now';
+    const diff = Date.now() - new Date(iso).getTime();
+    if (diff < 60000) return 'just now';
+    if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
+    if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
+    return new Date(iso).toLocaleDateString();
+  };
 
   // Data State - loaded from the REST API
   const [projects, setProjects] = useState<Project[]>([]);
@@ -139,15 +147,17 @@ export const EnterpriseClientApp: React.FC = () => {
     (async () => {
       setLoadingData(true);
       try {
-        const [proj, tsk, docs] = await Promise.all([
+        const [proj, tsk, docs, notifs] = await Promise.all([
           api.getProjects(),
           api.getTasks(),
           api.getDocuments(),
+          api.getNotifications(),
         ]);
         if (cancelled) return;
         setProjects(proj);
         setTasks(tsk);
         setDocuments(docs);
+        setNotifications(notifs);
 
         // User directory is ADMIN-only on the backend
         if (canViewTeam) {
@@ -173,6 +183,25 @@ export const EnterpriseClientApp: React.FC = () => {
 
     return () => {
       cancelled = true;
+    };
+  }, [authState]);
+
+  // Live notification push over STOMP WebSocket (JWT-authenticated handshake)
+  useEffect(() => {
+    if (authState !== 'authenticated') return;
+    const token = authStore.token;
+    if (!token) return;
+
+    stompClient.onNotification = (n) => {
+      setNotifications(prev => [n, ...prev]);
+      triggerToast(n.title);
+    };
+
+    stompClient.connect(token);
+
+    return () => {
+      stompClient.onNotification = null;
+      stompClient.disconnect();
     };
   }, [authState]);
 
@@ -250,8 +279,30 @@ export const EnterpriseClientApp: React.FC = () => {
     setDocuments([]);
     setTeamMembers([]);
     setUsers([]);
+    setNotifications([]);
     setAuthState('login');
     triggerToast('Signed out safely.');
+  };
+
+  const handleMarkNotificationRead = async (id: number) => {
+    try {
+      await api.markNotificationRead(id);
+      setNotifications(notifications.map(n => (n.id === id ? { ...n, read: true } : n)));
+    } catch (err) {
+      showError(err, 'Failed to mark notification as read.');
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    const unread = notifications.filter(n => !n.read);
+    if (unread.length === 0) return;
+    try {
+      await Promise.all(unread.map(n => api.markNotificationRead(n.id)));
+      setNotifications(notifications.map(n => ({ ...n, read: true })));
+      triggerToast('All notifications marked as read.');
+    } catch (err) {
+      showError(err, 'Failed to update notifications.');
+    }
   };
 
   // Project creation handler
@@ -964,8 +1015,10 @@ export const EnterpriseClientApp: React.FC = () => {
                 className="p-2 text-slate-600 hover:bg-slate-100 rounded-xl relative transition-colors"
               >
                 <Bell className="w-5 h-5" />
-                {notifications.some(n => n.unread) && (
-                  <span className="w-2 h-2 rounded-full bg-amber-500 absolute top-2 right-2 ring-2 ring-white" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center ring-2 ring-white">
+                    {unreadCount}
+                  </span>
                 )}
               </button>
 
@@ -974,21 +1027,31 @@ export const EnterpriseClientApp: React.FC = () => {
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="text-xs font-bold text-slate-900">Notifications</span>
                     <button
-                      onClick={() => setNotifications(notifications.map(n => ({ ...n, unread: false })))}
-                      className="text-[10px] text-indigo-600 hover:underline font-medium"
+                      onClick={handleMarkAllNotificationsRead}
+                      disabled={unreadCount === 0}
+                      className="text-[10px] text-indigo-600 hover:underline font-medium disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Mark all read
                     </button>
                   </div>
                   <div className="space-y-2 max-h-60 overflow-y-auto">
+                    {notifications.length === 0 && (
+                      <p className="text-xs text-slate-400 italic text-center py-4">No notifications yet.</p>
+                    )}
                     {notifications.map(n => (
-                      <div key={n.id} className={`p-2.5 rounded-xl border text-xs space-y-1 ${n.unread ? 'bg-indigo-50/50 border-indigo-100' : 'bg-slate-50 border-slate-100'}`}>
-                        <div className="flex justify-between items-center">
+                      <button
+                        key={n.id}
+                        onClick={() => { if (!n.read) handleMarkNotificationRead(n.id); }}
+                        className={`w-full text-left p-2.5 rounded-xl border text-xs space-y-1 transition-colors cursor-pointer ${
+                          n.read ? 'bg-slate-50 border-slate-100' : 'bg-indigo-50/60 border-indigo-100 hover:bg-indigo-50'
+                        }`}
+                      >
+                        <div className="flex justify-between items-center gap-2">
                           <span className="font-semibold text-slate-900">{n.title}</span>
-                          <span className="text-[10px] text-slate-400">{n.time}</span>
+                          <span className="text-[10px] text-slate-400 shrink-0">{timeAgo(n.createdAt)}</span>
                         </div>
                         <p className="text-slate-600 text-[11px]">{n.message}</p>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>
